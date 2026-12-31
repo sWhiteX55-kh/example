@@ -1,5 +1,6 @@
 package io.github.libxposed.example;
 
+import android.content.SharedPreferences;
 import android.util.Log;
 import android.view.SurfaceControl;
 import android.view.View;
@@ -8,33 +9,29 @@ import androidx.annotation.NonNull;
 
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileReader;
 import java.lang.reflect.Field;
 
 import io.github.libxposed.api.XposedModule;
 
 public class ModuleMain extends XposedModule {
     static final String TAG = "SquareOneUI";
-    public static final String PRESET_FILE = "/data/local/tmp/square_oneui_preset";
+    private SharedPreferences prefs;
 
-    public static int getCurrentPreset() {
+    private int getCurrentPreset() {
         try {
-            File f = new File(PRESET_FILE);
-            if (f.exists()) {
-                try (BufferedReader br = new BufferedReader(new FileReader(f))) {
-                    String line = br.readLine();
-                    if (line != null) return Integer.parseInt(line.trim());
-                }
+            if (prefs == null) {
+                prefs = getRemotePreferences("square_oneui_prefs");
+            }
+            if (prefs != null) {
+                return prefs.getInt("preset", 0);
             }
         } catch (Throwable ignored) {}
         return 0;
     }
 
-    public static float getTargetRadius(int preset) {
+    private float getTargetRadius(int preset) {
         return switch (preset) {
-            case 0 -> 0f;   // 1. Строгий квадрат (абсолютный 0px)
+            case 0 -> 0f;   // 1. Строгий квадрат (90°)
             case 1 -> 0f;   // 2. Кибер-пружина (0px)
             case 2 -> 24f;  // 3. ColorOS Style
             case 3 -> 16f;  // 4. HyperOS 1.0 Style
@@ -62,13 +59,19 @@ public class ModuleMain extends XposedModule {
             log(Log.ERROR, TAG, "SurfaceControl.Transaction hook failed", t);
         }
 
-        // 2. Радиус углов летящего View (PlayerImpl)
+        // 2. Радиус углов + отключение маски обрезки (ClipToOutline) у летящего View
         try {
             var playerImpl = Class.forName("com.honeyspace.transition.anim.floating.PlayerImpl", true, cl);
             var m1 = playerImpl.getDeclaredMethod("setCornerRadius", View.class, float.class);
             hook(m1).setPriority(PRIORITY_LOWEST).intercept(chain -> {
-                float r = getTargetRadius(getCurrentPreset());
-                return chain.proceed(new Object[]{chain.getArg(0), r});
+                int p = getCurrentPreset();
+                float r = getTargetRadius(p);
+                View v = (View) chain.getArg(0);
+                if (v != null && (p == 0 || p == 1)) {
+                    v.setClipToOutline(false);
+                    v.setOutlineProvider(null);
+                }
+                return chain.proceed(new Object[]{v, r});
             });
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "PlayerImpl hook failed", t);
