@@ -1,7 +1,7 @@
 package io.github.libxposed.example
 
-import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -12,11 +12,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-
 import io.github.libxposed.service.XposedService
-import io.github.libxposed.service.XposedServiceHelper
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), App.ServiceStateListener {
 
     companion object {
         const val PREFS_GROUP = "square_oneui_prefs"
@@ -32,22 +30,12 @@ class MainActivity : Activity() {
     )
 
     private lateinit var listContainer: LinearLayout
-    private var xposedService: XposedService? = null
+    private lateinit var statusView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
-            override fun onServiceBind(service: XposedService) {
-                xposedService = service
-                runOnUiThread { renderCards() }
-            }
-
-            override fun onServiceDied(service: XposedService) {
-                xposedService = null
-                runOnUiThread { renderCards() }
-            }
-        })
+        App.addServiceStateListener(this, notifyImmediately = true)
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0D12"))
@@ -65,6 +53,14 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         }
         root.addView(title)
+
+        statusView = TextView(this).apply {
+            text = "Сервис: проверка..."
+            setTextColor(Color.parseColor("#8A94A6"))
+            textSize = 12f
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(statusView)
 
         val sub = TextView(this).apply {
             text = "Выбери пресет и нажми кнопку перезапуска внизу:"
@@ -97,7 +93,6 @@ class MainActivity : Activity() {
         scroll.addView(root)
         setContentView(scroll)
 
-        // edge-to-edge: учитываем system bars
         scroll.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars())
             v.setPadding(0, bars.top, 0, bars.bottom)
@@ -107,14 +102,31 @@ class MainActivity : Activity() {
         renderCards()
     }
 
+    override fun onDestroy() {
+        App.removeServiceStateListener(this)
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         renderCards()
     }
 
+    override fun onServiceStateChanged(service: XposedService?) {
+        runOnUiThread {
+            statusView.text = if (service != null) {
+                "Сервис: привязан ✅"
+            } else {
+                "Сервис: НЕ привязан ❌ (проверь LSPosed)"
+            }
+            renderCards()
+        }
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun getRemotePrefs() = xposedService?.getRemotePreferences(PREFS_GROUP)
+    private fun getRemotePrefs(): SharedPreferences? =
+        App.mService?.getRemotePreferences(PREFS_GROUP)
 
     private fun renderCards() {
         listContainer.removeAllViews()
@@ -132,8 +144,10 @@ class MainActivity : Activity() {
                 setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = GradientDrawable().apply {
                     setColor(if (selected) Color.parseColor("#162233") else Color.parseColor("#13161E"))
-                    setStroke(if (selected) dp(2) else dp(1),
-                        if (selected) Color.parseColor("#00E5FF") else Color.parseColor("#252A38"))
+                    setStroke(
+                        if (selected) dp(2) else dp(1),
+                        if (selected) Color.parseColor("#00E5FF") else Color.parseColor("#252A38")
+                    )
                     cornerRadius = 0f
                 }
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
@@ -160,7 +174,11 @@ class MainActivity : Activity() {
             card.setOnClickListener {
                 val prefs = getRemotePrefs()
                 if (prefs == null) {
-                    Toast.makeText(this, "Xposed service не привязан. Проверь LSPosed.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this,
+                        "Xposed service не привязан. Проверь LSPosed.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     return@setOnClickListener
                 }
                 try {
