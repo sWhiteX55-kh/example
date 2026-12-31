@@ -149,7 +149,7 @@ public class ModuleMain extends XposedModule {
         }
     }
 
-    private static void applyPhysicsPreset(Object target, int preset) {
+    private void applyPhysicsPreset(Object target, int preset) {
         if (target == null) return;
         switch (preset) {
             case 0 -> {
@@ -209,7 +209,7 @@ public class ModuleMain extends XposedModule {
         }
     }
 
-    private static void safeSetFloat(Object obj, String fieldName, float val) {
+    private void safeSetFloat(Object obj, String fieldName, float val) {
         try {
             Field f = obj.getClass().getDeclaredField(fieldName);
             f.setAccessible(true);
@@ -221,7 +221,7 @@ public class ModuleMain extends XposedModule {
         }
     }
 
-    private static void safeSetInt(Object obj, String fieldName, int val) {
+    private void safeSetInt(Object obj, String fieldName, int val) {
         try {
             Field f = obj.getClass().getDeclaredField(fieldName);
             f.setAccessible(true);
