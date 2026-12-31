@@ -1,6 +1,5 @@
 package io.github.libxposed.example;
 
-import android.app.AndroidAppHelper;
 import android.content.Context;
 import android.provider.Settings;
 import android.util.Log;
@@ -20,7 +19,8 @@ public class ModuleMain extends XposedModule {
 
     public static int getCurrentPreset() {
         try {
-            Context ctx = AndroidAppHelper.currentApplication();
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Context ctx = (Context) at.getMethod("currentApplication").invoke(null);
             if (ctx != null) {
                 return Settings.System.getInt(ctx.getContentResolver(), PREF_KEY, 0);
             }
