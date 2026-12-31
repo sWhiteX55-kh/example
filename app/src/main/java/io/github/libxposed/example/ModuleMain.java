@@ -1,28 +1,32 @@
 package io.github.libxposed.example;
 
-import android.content.Context;
-import android.provider.Settings;
 import android.util.Log;
+import android.view.SurfaceControl;
 import android.view.View;
 
 import androidx.annotation.NonNull;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
 import java.lang.reflect.Field;
 
 import io.github.libxposed.api.XposedModule;
 
 public class ModuleMain extends XposedModule {
     static final String TAG = "SquareOneUI";
-    public static final String PREF_KEY = "square_oneui_preset";
+    public static final String PRESET_FILE = "/data/local/tmp/square_oneui_preset";
 
     public static int getCurrentPreset() {
         try {
-            Class<?> at = Class.forName("android.app.ActivityThread");
-            Context ctx = (Context) at.getMethod("currentApplication").invoke(null);
-            if (ctx != null) {
-                return Settings.System.getInt(ctx.getContentResolver(), PREF_KEY, 0);
+            File f = new File(PRESET_FILE);
+            if (f.exists()) {
+                try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+                    String line = br.readLine();
+                    if (line != null) return Integer.parseInt(line.trim());
+                }
             }
         } catch (Throwable ignored) {}
         return 0;
@@ -30,11 +34,11 @@ public class ModuleMain extends XposedModule {
 
     public static float getTargetRadius(int preset) {
         return switch (preset) {
-            case 0 -> 0f;   // 1. Строгий квадрат (0px)
+            case 0 -> 0f;   // 1. Строгий квадрат (абсолютный 0px)
             case 1 -> 0f;   // 2. Кибер-пружина (0px)
-            case 2 -> 24f;  // 3. ColorOS Style (мягкое скругление)
-            case 3 -> 16f;  // 4. HyperOS 1.0 Style (упругое скругление)
-            case 4 -> 6f;   // 5. Левитация (микро-фаска 6px)
+            case 2 -> 24f;  // 3. ColorOS Style
+            case 3 -> 16f;  // 4. HyperOS 1.0 Style
+            case 4 -> 6f;   // 5. Левитация
             default -> 0f;
         };
     }
@@ -44,7 +48,21 @@ public class ModuleMain extends XposedModule {
         if (!param.getPackageName().equals("com.sec.android.app.launcher")) return;
         ClassLoader cl = param.getClassLoader();
 
-        // 1. Радиус углов летящего View (PlayerImpl)
+        // 1. Железобетонный хук на низкоуровневый SurfaceControl.Transaction.setCornerRadius
+        try {
+            var txSetRadius = SurfaceControl.Transaction.class.getDeclaredMethod("setCornerRadius", SurfaceControl.class, float.class);
+            hook(txSetRadius).setPriority(PRIORITY_LOWEST).intercept(chain -> {
+                int p = getCurrentPreset();
+                if (p == 0 || p == 1) {
+                    return chain.proceed(new Object[]{chain.getArg(0), 0f});
+                }
+                return chain.proceed();
+            });
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "SurfaceControl.Transaction hook failed", t);
+        }
+
+        // 2. Радиус углов летящего View (PlayerImpl)
         try {
             var playerImpl = Class.forName("com.honeyspace.transition.anim.floating.PlayerImpl", true, cl);
             var m1 = playerImpl.getDeclaredMethod("setCornerRadius", View.class, float.class);
@@ -56,7 +74,7 @@ public class ModuleMain extends XposedModule {
             log(Log.ERROR, TAG, "PlayerImpl hook failed", t);
         }
 
-        // 2. Радиус углов системного SurfaceControl (SurfaceProperties)
+        // 3. Радиус углов SurfaceProperties
         try {
             var surfaceProps = Class.forName("com.honeyspace.transition.utils.SurfaceTransaction$SurfaceProperties", true, cl);
             var m2 = surfaceProps.getDeclaredMethod("setCornerRadius", float.class);
@@ -68,7 +86,7 @@ public class ModuleMain extends XposedModule {
             log(Log.ERROR, TAG, "SurfaceProperties hook failed", t);
         }
 
-        // 3. Физика движения и кривые Безье (AppOpenAnimationData)
+        // 4. Физика движения и кривые Безье (AppOpenAnimationData)
         try {
             var animData = Class.forName("com.honeyspace.sdk.transition.entity.AppOpenAnimationData", true, cl);
             var loadMethod = animData.getDeclaredMethod("load", JSONObject.class);
@@ -94,11 +112,19 @@ public class ModuleMain extends XposedModule {
         try {
             switch (preset) {
                 case 0 -> {
-                    // 1. Строгий квадрат: стоковая плавность + острые углы
-                    setInt(target, "windowPositionDuration", 550);
+                    // 1. СТРОГИЙ КВАДРАТ: рубленая геометрия, 0px везде, без мыла и зума фона
+                    setInt(target, "windowPositionDuration", 360);
+                    setInt(target, "windowAlphaDuration", 120);
+                    setFloat(target, "windowPositionInterpolatorX1", 0.0f);
+                    setFloat(target, "windowPositionInterpolatorY1", 1.0f);
+                    setFloat(target, "windowPositionInterpolatorX2", 0.0f);
+                    setFloat(target, "windowPositionInterpolatorY2", 1.0f);
+                    setFloat(target, "wallpaperScale", 1.0f);
+                    setFloat(target, "homeScale", 1.0f);
+                    setInt(target, "homeTranslation", 0);
                 }
                 case 1 -> {
-                    // 2. Кибер-пружина (сочный авторский): взрывной старт + легкий отскок + 0px
+                    // 2. Кибер-пружина: взрывной старт + легкий отскок + 0px
                     setInt(target, "windowPositionDuration", 420);
                     setInt(target, "windowAlphaDuration", 180);
                     setFloat(target, "windowPositionInterpolatorX1", 0.14f);
@@ -133,7 +159,7 @@ public class ModuleMain extends XposedModule {
                     setFloat(target, "iconAlphaUpperBound", 0.12f);
                 }
                 case 4 -> {
-                    // 5. Левитация (авторский): кинематографичное парение + микро-фаска 6px
+                    // 5. Левитация: кинематографичное парение + микро-фаска 6px
                     setInt(target, "windowPositionDuration", 780);
                     setInt(target, "wallpaperDuration", 850);
                     setInt(target, "homeDuration", 850);
