@@ -22,9 +22,8 @@ public class ModuleMain extends XposedModule {
             var m1 = playerImpl.getDeclaredMethod("setCornerRadius", View.class, float.class);
             
             hook(m1).setPriority(PRIORITY_LOWEST).intercept(chain -> {
-                Object[] args = chain.getArgs();
-                args[1] = 0f; // Радиус угла -> 0f (строгий квадрат)
-                return chain.proceed(args);
+                // Берем первый аргумент (View) и подставляем 0f вторым
+                return chain.proceed(new Object[]{chain.getArg(0), 0f});
             });
             log(Log.INFO, TAG, "Hooked PlayerImpl.setCornerRadius successfully");
         } catch (Throwable t) {
@@ -37,9 +36,8 @@ public class ModuleMain extends XposedModule {
             var m2 = surfaceProps.getDeclaredMethod("setCornerRadius", float.class);
             
             hook(m2).setPriority(PRIORITY_LOWEST).intercept(chain -> {
-                Object[] args = chain.getArgs();
-                args[0] = 0f; // Радиус поверхности -> 0f
-                return chain.proceed(args);
+                // Подставляем 0f единственным аргументом
+                return chain.proceed(new Object[]{0f});
             });
             log(Log.INFO, TAG, "Hooked SurfaceProperties.setCornerRadius successfully");
         } catch (Throwable t) {
