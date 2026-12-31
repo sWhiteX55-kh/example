@@ -1,132 +1,145 @@
 package io.github.libxposed.example
 
-import android.os.Build
-import android.util.Log
-import androidx.annotation.RequiresApi
-import io.github.libxposed.api.XposedInterface.ExceptionMode
-import io.github.libxposed.api.XposedInterface.Invoker
-import io.github.libxposed.api.XposedModule
-import io.github.libxposed.api.XposedModuleInterface
-import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
-import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
-import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
-import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
-import java.io.FileNotFoundException
-import java.io.FileReader
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 
-class ModuleMainKt : XposedModule() {
+class MainActivity : Activity() {
     companion object {
-        const val TAG = "XposedExample"
+        const val PREF_KEY = "square_oneui_preset"
     }
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
-        log(Log.INFO, TAG, "onModuleLoaded: " + param.processName)
-        log(Log.INFO, TAG, "framework: $frameworkName($frameworkVersionCode) API $apiVersion")
+    private val presets = arrayOf(
+        arrayOf("1. Строгий квадрат (0px)", "Рубленые углы 90° без мыла со сбалансированной скоростью"),
+        arrayOf("2. Кибер-пружина (0px) • Custom", "Взрывной старт, упругий мини-отскок и жесткая фиксация (420мс)"),
+        arrayOf("3. ColorOS Style (24px)", "Шелковая водная физика OPPO с длинной плавной доводкой (720мс)"),
+        arrayOf("4. HyperOS 1.0 Style (16px)", "Быстрый подхват Xiaomi, глубокий зум обоев и упругий возврат"),
+        arrayOf("5. Левитация (6px) • Custom", "Кинематографичное парение над рабочим столом с фаской Windows 11")
+    )
 
-        val hasProp: (Long) -> Boolean = { prop -> frameworkProperties.and(prop) != 0L }
-        log(Log.INFO, TAG, "system supported: " + hasProp(PROP_CAP_SYSTEM))
-        log(Log.INFO, TAG, "remote supported: " + hasProp(PROP_CAP_REMOTE))
-        log(Log.INFO, TAG, "api protection: " + hasProp(PROP_RT_API_PROTECTION))
-    }
+    private lateinit var listContainer: LinearLayout
 
-    override fun onHotReloading(param: XposedModuleInterface.HotReloadingParam): Boolean {
-        log(Log.INFO, TAG, "onHotReloading")
-        param.setSavedInstanceState("Hello from last generation")
-        return true
-    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
-    override fun onHotReloaded(param: XposedModuleInterface.HotReloadedParam) {
-        log(Log.INFO, TAG, "onHotReloaded: ${param.processName}, ${param.oldHookHandles.size} old hooks")
-        log(Log.INFO, TAG, "savedInstanceState: " + param.savedInstanceState)
-        param.oldHookHandles.forEach { it.unhook() }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    override fun onPackageLoaded(param: PackageLoadedParam) {
-        log(Log.INFO, TAG, "onPackageLoaded: " + param.packageName)
-        log(Log.INFO, TAG, "default classloader is " + param.defaultClassLoader)
-    }
-
-    override fun onPackageReady(param: PackageReadyParam) {
-        log(Log.INFO, TAG, "onPackageReady: " + param.packageName)
-        log(Log.INFO, TAG, "app classloader is " + param.classLoader)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            log(Log.INFO, TAG, "app acf is " + param.appComponentFactory)
-        }
-        log(Log.INFO, TAG, "module apk path: " + this.moduleApplicationInfo.sourceDir)
-        log(Log.INFO, TAG, "----------")
-
-        if (!param.isFirstPackage) return
-
-        val prefs = getRemotePreferences("test")
-        log(Log.INFO, TAG, "remote prefs: " + prefs.getInt("test", -1))
-        prefs.registerOnSharedPreferenceChangeListener { _, key ->
-            val value = prefs.getInt(key, 0)
-            log(Log.INFO, TAG, "onSharedPreferenceChanged: $key->$value")
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0D12"))
         }
 
-        try {
-            val text = openRemoteFile("test.txt").use {
-                FileReader(it.fileDescriptor).readText()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 80, 48, 60)
+        }
+
+        val title = TextView(this).apply {
+            text = "ANIMATION ENGINE"
+            setTextColor(Color.WHITE)
+            textSize = 26f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        root.addView(title)
+
+        val sub = TextView(this).apply {
+            text = "Выбери профиль углов и физики для One UI:"
+            setTextColor(Color.parseColor("#8A94A6"))
+            textSize = 14f
+            setPadding(0, 8, 0, 40)
+        }
+        root.addView(sub)
+
+        listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(listContainer)
+
+        val killBtn = Button(this).apply {
+            text = "ПРИМЕНИТЬ И ПЕРЕЗАПУСТИТЬ ЛАУНЧЕР"
+            setTextColor(Color.BLACK)
+            typeface = Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#00E5FF"))
+                cornerRadius = 0f
             }
-            log(Log.INFO, TAG, "remote file content: $text")
-        } catch (_: FileNotFoundException) {
-            log(Log.INFO, TAG, "remote file not found")
+            layoutParams = LinearLayout.LayoutParams(-1, 145).apply {
+                topMargin = 32
+            }
+            setOnClickListener {
+                try {
+                    Runtime.getRuntime().exec(arrayOf("su", "-c", "killall com.sec.android.app.launcher"))
+                    Toast.makeText(this@MainActivity, "Лаунчер перезапущен!", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Выдай Root или перезапусти в Termux", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
+        root.addView(killBtn)
 
-        val exampleClass = Class.forName("io.github.libxposed.example.Example", true, param.classLoader)
-        val exampleMethod = exampleClass.getDeclaredMethod("method")
-        val exampleConstructor = exampleClass.getDeclaredConstructor()
+        scroll.addView(root)
+        setContentView(scroll)
+        renderCards()
+    }
 
-        hook(exampleMethod).intercept { chain ->
-            log(Log.INFO, TAG, "call the following chains with the same args")
-            var result = chain.proceed() as String
+    private fun renderCards() {
+        listContainer.removeAllViews()
+        val current = Settings.System.getInt(contentResolver, PREF_KEY, 0)
 
-            log(Log.INFO, TAG, "call the following chains with different args")
-            val old0 = chain.args[0] as String
-            val new1 = Any()
-            val newArgs = arrayOf(old0, new1);
-            result += chain.proceed(newArgs) as String
+        for (i in presets.indices) {
+            val selected = (i == current)
 
-            log(Log.INFO, TAG, "call the following chains with different this object")
-            val newThis = Any()
-            result += chain.proceedWith(newThis) as String
-            result += chain.proceedWith(newThis, newArgs) as String
-
-            log(Log.INFO, TAG, "call the raw method")
-            result += getInvoker(exampleMethod).setType(Invoker.Type.ORIGIN).invoke(chain.thisObject) as String
-
-            log(Log.INFO, TAG, "returned value will pass to higher priority chains")
-            result
-        }
-
-        hook(exampleMethod).intercept { chain ->
-            chain.proceed()
-            // for void methods, it's identical to return anything or no return statement
-            // return@intercept null
-        }
-
-        hook(exampleConstructor)
-            .setPriority(PRIORITY_HIGHEST)
-            .setExceptionMode(ExceptionMode.PASSTHROUGH)
-            .intercept { _ ->
-                log(Log.INFO, TAG, "thrown exception will be propagated to upper interceptors or the caller")
-                throw RuntimeException("constructor hook exception")
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(36, 30, 36, 30)
+                background = GradientDrawable().apply {
+                    setColor(if (selected) Color.parseColor("#162233") else Color.parseColor("#13161E"))
+                    setStroke(if (selected) 4 else 2, if (selected) Color.parseColor("#00E5FF") else Color.parseColor("#252A38"))
+                    cornerRadius = 0f
+                }
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = 22
+                }
             }
 
-        // call the original method
-        getInvoker(exampleMethod).setType(Invoker.Type.ORIGIN).invoke(Any())
-        // call the special method starting from the middle of the hook chain
-        getInvoker(exampleMethod).setType(Invoker.Type.Chain(-50)).invokeSpecial(Any())
-        // create a new instance using the original constructor
-        getInvoker(exampleConstructor).setType(Invoker.Type.ORIGIN).newInstance()
-        // create a new special instance with full hook chain
-        getInvoker(exampleConstructor).setType(Invoker.Type.Chain.FULL).newInstanceSpecial(exampleClass)
-        // identical to the above line, default to call with full hook chain
-        getInvoker(exampleConstructor).newInstanceSpecial(exampleClass)
-    }
+            val name = TextView(this).apply {
+                text = presets[i][0] + if (selected) "  [АКТИВЕН]" else ""
+                setTextColor(if (selected) Color.parseColor("#00E5FF") else Color.WHITE)
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            card.addView(name)
 
-    override fun onSystemServerStarting(param: SystemServerStartingParam) {
-        log(Log.INFO, TAG, "onSystemServerStarting, system classloader: " + param.classLoader)
+            val desc = TextView(this).apply {
+                text = presets[i][1]
+                setTextColor(Color.parseColor("#9AA4B8"))
+                textSize = 13f
+                setPadding(0, 8, 0, 0)
+            }
+            card.addView(desc)
+
+            card.setOnClickListener {
+                if (!Settings.System.canWrite(this)) {
+                    Toast.makeText(this, "Разреши изменение системных настроек", Toast.LENGTH_LONG).show()
+                    val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                    return@setOnClickListener
+                }
+                Settings.System.putInt(contentResolver, PREF_KEY, i)
+                renderCards()
+                Toast.makeText(this, "Выбран: ${presets[i][0]}", Toast.LENGTH_SHORT).show()
+            }
+
+            listContainer.addView(card)
+        }
     }
 }
