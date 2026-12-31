@@ -2,20 +2,24 @@ package io.github.libxposed.example
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
+import io.github.libxposed.service.XposedService
+import io.github.libxposed.service.XposedServiceHelper
+
 class MainActivity : Activity() {
+
     companion object {
-        const val PREFS_NAME = "square_oneui_prefs"
+        const val PREFS_GROUP = "square_oneui_prefs"
         const val KEY_PRESET = "preset"
     }
 
@@ -28,9 +32,22 @@ class MainActivity : Activity() {
     )
 
     private lateinit var listContainer: LinearLayout
+    private var xposedService: XposedService? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
+            override fun onServiceBind(service: XposedService) {
+                xposedService = service
+                runOnUiThread { renderCards() }
+            }
+
+            override fun onServiceDied(service: XposedService) {
+                xposedService = null
+                runOnUiThread { renderCards() }
+            }
+        })
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0D12"))
@@ -38,7 +55,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 80, 48, 60)
+            setPadding(dp(16), dp(24), dp(16), dp(20))
         }
 
         val title = TextView(this).apply {
@@ -53,7 +70,7 @@ class MainActivity : Activity() {
             text = "Выбери пресет и нажми кнопку перезапуска внизу:"
             setTextColor(Color.parseColor("#8A94A6"))
             textSize = 14f
-            setPadding(0, 8, 0, 40)
+            setPadding(0, dp(8), 0, dp(16))
         }
         root.addView(sub)
 
@@ -70,50 +87,57 @@ class MainActivity : Activity() {
                 setColor(Color.parseColor("#00E5FF"))
                 cornerRadius = 0f
             }
-            layoutParams = LinearLayout.LayoutParams(-1, 145).apply {
-                topMargin = 32
+            layoutParams = LinearLayout.LayoutParams(-1, dp(56)).apply {
+                topMargin = dp(16)
             }
-            setOnClickListener {
-                try {
-                    Runtime.getRuntime().exec(arrayOf("su", "-c", "am force-stop com.sec.android.app.launcher"))
-                    Toast.makeText(this@MainActivity, "Лаунчер перезапущен!", Toast.LENGTH_SHORT).show()
-                } catch (t: Throwable) {
-                    Toast.makeText(this@MainActivity, "Выдай Root в KernelSU или закрой лаунчер вручную", Toast.LENGTH_LONG).show()
-                }
-            }
+            setOnClickListener { forceStopLauncher() }
         }
         root.addView(killBtn)
 
         scroll.addView(root)
         setContentView(scroll)
+
+        // edge-to-edge: учитываем system bars
+        scroll.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            v.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
+
         renderCards()
     }
 
-    @SuppressLint("WorldReadableFiles")
-    @Suppress("DEPRECATION")
-    private fun getPrefs() = try {
-        getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
-    } catch (t: Throwable) {
-        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    override fun onResume() {
+        super.onResume()
+        renderCards()
     }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun getRemotePrefs() = xposedService?.getRemotePreferences(PREFS_GROUP)
 
     private fun renderCards() {
         listContainer.removeAllViews()
-        val current = try { getPrefs().getInt(KEY_PRESET, 0) } catch (t: Throwable) { 0 }
+        val current = try {
+            getRemotePrefs()?.getInt(KEY_PRESET, 0) ?: 0
+        } catch (t: Throwable) {
+            0
+        }
 
         for (i in presets.indices) {
             val selected = (i == current)
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(36, 30, 36, 30)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = GradientDrawable().apply {
                     setColor(if (selected) Color.parseColor("#162233") else Color.parseColor("#13161E"))
-                    setStroke(if (selected) 4 else 2, if (selected) Color.parseColor("#00E5FF") else Color.parseColor("#252A38"))
+                    setStroke(if (selected) dp(2) else dp(1),
+                        if (selected) Color.parseColor("#00E5FF") else Color.parseColor("#252A38"))
                     cornerRadius = 0f
                 }
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                    bottomMargin = 22
+                    bottomMargin = dp(8)
                 }
             }
 
@@ -129,13 +153,18 @@ class MainActivity : Activity() {
                 text = presets[i][1]
                 setTextColor(Color.parseColor("#9AA4B8"))
                 textSize = 13f
-                setPadding(0, 8, 0, 0)
+                setPadding(0, dp(4), 0, 0)
             }
             card.addView(desc)
 
             card.setOnClickListener {
+                val prefs = getRemotePrefs()
+                if (prefs == null) {
+                    Toast.makeText(this, "Xposed service не привязан. Проверь LSPosed.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 try {
-                    getPrefs().edit().putInt(KEY_PRESET, i).commit()
+                    prefs.edit().putInt(KEY_PRESET, i).commit()
                     renderCards()
                     Toast.makeText(this, "Выбрано: ${presets[i][0]}", Toast.LENGTH_SHORT).show()
                 } catch (t: Throwable) {
@@ -145,5 +174,28 @@ class MainActivity : Activity() {
 
             listContainer.addView(card)
         }
+    }
+
+    private fun forceStopLauncher() {
+        Thread {
+            try {
+                val p = Runtime.getRuntime().exec(arrayOf(
+                    "su", "-c", "/system/bin/am force-stop com.sec.android.app.launcher"
+                ))
+                val code = p.waitFor()
+                val err = p.errorStream.bufferedReader().readText()
+                runOnUiThread {
+                    if (code == 0) {
+                        Toast.makeText(this, "Лаунчер перезапущен", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "su ошибка (code=$code): $err", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    Toast.makeText(this, "Нет root: ${t.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 }
