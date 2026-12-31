@@ -1,13 +1,12 @@
 package io.github.libxposed.example
 
+import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Intent
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -16,11 +15,12 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
     companion object {
-        const val PREF_KEY = "square_oneui_preset"
+        const val PREFS_NAME = "square_oneui_prefs"
+        const val KEY_PRESET = "preset"
     }
 
     private val presets = arrayOf(
-        arrayOf("1. Строгий квадрат (0px)", "Рубленые углы 90° без мыла со сбалансированной скоростью"),
+        arrayOf("1. Строгий квадрат (90°)", "Абсолютно острые углы 90°, рубленая геометрия без мыла и зума"),
         arrayOf("2. Кибер-пружина (0px) • Custom", "Взрывной старт, упругий мини-отскок и жесткая фиксация (420мс)"),
         arrayOf("3. ColorOS Style (24px)", "Шелковая водная физика OPPO с длинной плавной доводкой (720мс)"),
         arrayOf("4. HyperOS 1.0 Style (16px)", "Быстрый подхват Xiaomi, глубокий зум обоев и упругий возврат"),
@@ -50,7 +50,7 @@ class MainActivity : Activity() {
         root.addView(title)
 
         val sub = TextView(this).apply {
-            text = "Выбери профиль углов и физики для One UI:"
+            text = "Выбери пресет и нажми кнопку перезапуска внизу:"
             setTextColor(Color.parseColor("#8A94A6"))
             textSize = 14f
             setPadding(0, 8, 0, 40)
@@ -63,7 +63,7 @@ class MainActivity : Activity() {
         root.addView(listContainer)
 
         val killBtn = Button(this).apply {
-            text = "ПРИМЕНИТЬ И ПЕРЕЗАПУСТИТЬ ЛАУНЧЕР"
+            text = "ПЕРЕЗАПУСТИТЬ ЛАУНЧЕР (ROOT)"
             setTextColor(Color.BLACK)
             typeface = Typeface.DEFAULT_BOLD
             background = GradientDrawable().apply {
@@ -75,10 +75,10 @@ class MainActivity : Activity() {
             }
             setOnClickListener {
                 try {
-                    Runtime.getRuntime().exec(arrayOf("su", "-c", "killall com.sec.android.app.launcher"))
+                    Runtime.getRuntime().exec(arrayOf("su", "-c", "am force-stop com.sec.android.app.launcher"))
                     Toast.makeText(this@MainActivity, "Лаунчер перезапущен!", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(this@MainActivity, "Выдай Root или перезапусти в Termux", Toast.LENGTH_SHORT).show()
+                } catch (t: Throwable) {
+                    Toast.makeText(this@MainActivity, "Выдай Root в KernelSU или закрой лаунчер вручную", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -89,9 +89,17 @@ class MainActivity : Activity() {
         renderCards()
     }
 
+    @SuppressLint("WorldReadableFiles")
+    @Suppress("DEPRECATION")
+    private fun getPrefs() = try {
+        getSharedPreferences(PREFS_NAME, Context.MODE_WORLD_READABLE)
+    } catch (t: Throwable) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
     private fun renderCards() {
         listContainer.removeAllViews()
-        val current = Settings.System.getInt(contentResolver, PREF_KEY, 0)
+        val current = try { getPrefs().getInt(KEY_PRESET, 0) } catch (t: Throwable) { 0 }
 
         for (i in presets.indices) {
             val selected = (i == current)
@@ -126,17 +134,13 @@ class MainActivity : Activity() {
             card.addView(desc)
 
             card.setOnClickListener {
-                if (!Settings.System.canWrite(this)) {
-                    Toast.makeText(this, "Разреши изменение системных настроек", Toast.LENGTH_LONG).show()
-                    val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
-                        data = Uri.parse("package:$packageName")
-                    }
-                    startActivity(intent)
-                    return@setOnClickListener
+                try {
+                    getPrefs().edit().putInt(KEY_PRESET, i).commit()
+                    renderCards()
+                    Toast.makeText(this, "Выбрано: ${presets[i][0]}", Toast.LENGTH_SHORT).show()
+                } catch (t: Throwable) {
+                    Toast.makeText(this, "Ошибка: ${t.message}", Toast.LENGTH_LONG).show()
                 }
-                Settings.System.putInt(contentResolver, PREF_KEY, i)
-                renderCards()
-                Toast.makeText(this, "Выбран: ${presets[i][0]}", Toast.LENGTH_SHORT).show()
             }
 
             listContainer.addView(card)
