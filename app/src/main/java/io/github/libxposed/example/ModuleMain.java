@@ -59,10 +59,9 @@ public class ModuleMain extends XposedModule {
         if (!param.getPackageName().equals("com.sec.android.app.launcher")) return;
         ClassLoader cl = param.getClassLoader();
 
-        // 预先初始化 prefs，避免首次 hook 时同步阻塞
         getCurrentPreset();
 
-        // 1. SurfaceControl.Transaction.setCornerRadius — 带 fallback
+        // 1. SurfaceControl.Transaction.setCornerRadius — с fallback
         try {
             Method txSetRadius = null;
             try {
