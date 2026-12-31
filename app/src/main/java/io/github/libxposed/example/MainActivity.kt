@@ -1,127 +1,145 @@
 package io.github.libxposed.example
 
-import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
-import io.github.libxposed.example.databinding.ActivityMainBinding
-import io.github.libxposed.service.XposedService
-import io.github.libxposed.service.XposedService.OnScopeEventListener
-import java.io.FileWriter
-import kotlin.random.Random
 
-@SuppressLint("SetTextI18n")
-class MainActivity : Activity(), App.ServiceStateListener {
-    private var mService: XposedService? = null
-    private lateinit var binding: ActivityMainBinding
-
-    private val mCallback = object : OnScopeEventListener {
-        override fun onScopeRequestApproved(approved: List<String>) {
-            runOnUiThread {
-                Toast.makeText(
-                    this@MainActivity,
-                    "onScopeRequestApproved: $approved",
-                    Toast.LENGTH_SHORT
-                ).show()
-                binding.scope.text = "Scope: " + mService?.scope
-            }
-        }
-
-        override fun onScopeRequestFailed(message: String) {
-            runOnUiThread {
-                Toast.makeText(
-                    this@MainActivity,
-                    "onScopeRequestFailed: $message",
-                    Toast.LENGTH_SHORT
-                ).show()
-                binding.scope.text = "Scope: " + mService?.scope
-            }
-        }
+class MainActivity : Activity() {
+    companion object {
+        const val PREF_KEY = "square_oneui_preset"
     }
+
+    private val presets = arrayOf(
+        arrayOf("1. Строгий квадрат (0px)", "Рубленые углы 90° без мыла со сбалансированной скоростью"),
+        arrayOf("2. Кибер-пружина (0px) • Custom", "Взрывной старт, упругий мини-отскок и жесткая фиксация (420мс)"),
+        arrayOf("3. ColorOS Style (24px)", "Шелковая водная физика OPPO с длинной плавной доводкой (720мс)"),
+        arrayOf("4. HyperOS 1.0 Style (16px)", "Быстрый подхват Xiaomi, глубокий зум обоев и упругий возврат"),
+        arrayOf("5. Левитация (6px) • Custom", "Кинематографичное парение над рабочим столом с фаской Windows 11")
+    )
+
+    private lateinit var listContainer: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        binding.let {
-            setContentView(it.root)
-            it.binder.text = "Loading"
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0D12"))
         }
-    }
 
-    override fun onStart() {
-        super.onStart()
-        App.addServiceStateListener(this, true)
-    }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 80, 48, 60)
+        }
 
-    override fun onStop() {
-        App.removeServiceStateListener(this)
-        super.onStop()
-    }
+        val title = TextView(this).apply {
+            text = "ANIMATION ENGINE"
+            setTextColor(Color.WHITE)
+            textSize = 26f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        root.addView(title)
 
-    override fun onServiceStateChanged(service: XposedService?) {
-        mService = service
-        runOnUiThread {
-            if (service == null) {
-                binding.binder.text = "Binder is null"
-            } else {
-                binding.binder.text = "Binder acquired"
-                binding.api.text = "API " + service.apiVersion
-                binding.framework.text = "Framework " + service.frameworkName
-                binding.frameworkVersion.text = "Framework version " + service.frameworkVersion
-                binding.frameworkVersionCode.text =
-                    "Framework version code " + service.frameworkVersionCode
-                val cap = service.frameworkProperties
-                val capStringList = mutableListOf<String>()
-                if (cap.and(XposedService.PROP_CAP_SYSTEM) != 0L) {
-                    capStringList.add("PROP_CAP_SYSTEM")
-                }
-                if (cap.and(XposedService.PROP_CAP_REMOTE) != 0L) {
-                    capStringList.add("PROP_CAP_REMOTE")
-                }
-                if (cap.and(XposedService.PROP_RT_API_PROTECTION) != 0L) {
-                    capStringList.add("PROP_RT_API_PROTECTION")
-                }
-                binding.frameworkProperties.text =
-                    "Framework properties: $capStringList"
-                binding.scope.text = "Scope: " + service.scope
+        val sub = TextView(this).apply {
+            text = "Выбери профиль углов и физики для One UI:"
+            setTextColor(Color.parseColor("#8A94A6"))
+            textSize = 14f
+            setPadding(0, 8, 0, 40)
+        }
+        root.addView(sub)
 
-                if (service.apiVersion >= 102) {
-                    val targets = service.runningTargets
-                    binding.process.text = "Processes: " + targets.map { it.processName }
-                    binding.reload.isEnabled = true
-                    binding.reload.setOnClickListener {
-                        for (target in targets) {
-                            service.hotReloadModule(target, null) { p, r ->
-                                runOnUiThread {
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Reload ${p.processName}, $r",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                        }
-                    }
-                }
+        listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(listContainer)
 
-                binding.requestScope.setOnClickListener {
-                    service.requestScope(listOf("com.android.settings"), mCallback)
-                }
-                binding.randomPrefs.setOnClickListener {
-                    val prefs = service.getRemotePreferences("test")
-                    val old = prefs.getInt("test", -1)
-                    val new = Random.nextInt()
-                    Toast.makeText(this@MainActivity, "$old -> $new", Toast.LENGTH_SHORT).show()
-                    prefs.edit()?.putInt("test", new)?.apply()
-                }
-                binding.remoteFile.setOnClickListener {
-                    service.openRemoteFile("test.txt").use { pfd ->
-                        FileWriter(pfd.fileDescriptor).use {
-                            it.append("Hello World!")
-                        }
-                    }
+        val killBtn = Button(this).apply {
+            text = "ПРИМЕНИТЬ И ПЕРЕЗАПУСТИТЬ ЛАУНЧЕР"
+            setTextColor(Color.BLACK)
+            typeface = Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#00E5FF"))
+                cornerRadius = 0f
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, 145).apply {
+                topMargin = 32
+            }
+            setOnClickListener {
+                try {
+                    Runtime.getRuntime().exec(arrayOf("su", "-c", "killall com.sec.android.app.launcher"))
+                    Toast.makeText(this@MainActivity, "Лаунчер перезапущен!", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Выдай Root или перезапусти в Termux", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+        root.addView(killBtn)
+
+        scroll.addView(root)
+        setContentView(scroll)
+        renderCards()
+    }
+
+    private fun renderCards() {
+        listContainer.removeAllViews()
+        val current = Settings.System.getInt(contentResolver, PREF_KEY, 0)
+
+        for (i in presets.indices) {
+            val selected = (i == current)
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(36, 30, 36, 30)
+                background = GradientDrawable().apply {
+                    setColor(if (selected) Color.parseColor("#162233") else Color.parseColor("#13161E"))
+                    setStroke(if (selected) 4 else 2, if (selected) Color.parseColor("#00E5FF") else Color.parseColor("#252A38"))
+                    cornerRadius = 0f
+                }
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = 22
+                }
+            }
+
+            val name = TextView(this).apply {
+                text = presets[i][0] + if (selected) "  [АКТИВЕН]" else ""
+                setTextColor(if (selected) Color.parseColor("#00E5FF") else Color.WHITE)
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            card.addView(name)
+
+            val desc = TextView(this).apply {
+                text = presets[i][1]
+                setTextColor(Color.parseColor("#9AA4B8"))
+                textSize = 13f
+                setPadding(0, 8, 0, 0)
+            }
+            card.addView(desc)
+
+            card.setOnClickListener {
+                if (!Settings.System.canWrite(this)) {
+                    Toast.makeText(this, "Разреши изменение системных настроек", Toast.LENGTH_LONG).show()
+                    val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                    return@setOnClickListener
+                }
+                Settings.System.putInt(contentResolver, PREF_KEY, i)
+                renderCards()
+                Toast.makeText(this, "Выбран: ${presets[i][0]}", Toast.LENGTH_SHORT).show()
+            }
+
+            listContainer.addView(card)
         }
     }
 }
