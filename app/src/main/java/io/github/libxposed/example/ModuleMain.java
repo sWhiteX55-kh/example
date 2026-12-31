@@ -1,9 +1,11 @@
 package io.github.libxposed.example;
 
 import android.content.SharedPreferences;
+import android.graphics.Outline;
 import android.util.Log;
 import android.view.SurfaceControl;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 
 import androidx.annotation.NonNull;
 
@@ -18,25 +20,20 @@ public class ModuleMain extends XposedModule {
     static final String TAG = "SquareOneUI";
     static final String PREFS_GROUP = "square_oneui_prefs";
 
+    // ПРИНУДИТЕЛЬНО 0 ДЛЯ ПРОВЕРКИ. Потом вернём пресеты.
+    private static final boolean FORCE_SQUARE = true;
+
     private SharedPreferences remotePrefs;
-    private volatile int cachedPreset = -1;
+    private volatile int cachedPreset = 0;
 
     private int getCurrentPreset() {
+        if (FORCE_SQUARE) return 0;
         if (cachedPreset >= 0) return cachedPreset;
         try {
             if (remotePrefs == null) {
                 remotePrefs = getRemotePreferences(PREFS_GROUP);
-                if (remotePrefs != null) {
-                    remotePrefs.registerOnSharedPreferenceChangeListener((sp, key) -> {
-                        if ("preset".equals(key)) {
-                            cachedPreset = sp.getInt("preset", 0);
-                            log(Log.INFO, TAG, "preset changed -> " + cachedPreset);
-                        }
-                    });
-                }
             }
             cachedPreset = remotePrefs != null ? remotePrefs.getInt("preset", 0) : 0;
-            log(Log.INFO, TAG, "getCurrentPreset() initial = " + cachedPreset);
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "getRemotePreferences failed", t);
             cachedPreset = 0;
@@ -45,6 +42,7 @@ public class ModuleMain extends XposedModule {
     }
 
     private float getTargetRadius(int preset) {
+        if (FORCE_SQUARE) return 0f;
         return switch (preset) {
             case 0, 1 -> 0f;
             case 2 -> 24f;
@@ -59,9 +57,7 @@ public class ModuleMain extends XposedModule {
         if (!param.getPackageName().equals("com.sec.android.app.launcher")) return;
         ClassLoader cl = param.getClassLoader();
 
-        getCurrentPreset();
-
-        // 1. SurfaceControl.Transaction.setCornerRadius — с fallback
+        // 1. SurfaceControl.Transaction.setCornerRadius
         try {
             Method txSetRadius = null;
             try {
@@ -77,136 +73,99 @@ public class ModuleMain extends XposedModule {
             }
             if (txSetRadius != null) {
                 hook(txSetRadius).setPriority(PRIORITY_LOWEST).intercept(chain -> {
-                    int p = getCurrentPreset();
-                    if (p == 0 || p == 1) {
-                        return chain.proceed(new Object[]{chain.getArg(0), 0f});
-                    }
-                    return chain.proceed();
+                    return chain.proceed(new Object[]{chain.getArg(0), 0f});
                 });
-            } else {
-                log(Log.ERROR, TAG, "SurfaceControl.Transaction.setCornerRadius not found");
             }
         } catch (Throwable t) {
-            log(Log.ERROR, TAG, "SurfaceControl.Transaction hook failed", t);
+            log(Log.ERROR, TAG, "SurfaceControl hook failed", t);
         }
 
-        // 2. PlayerImpl
+        // 2. PlayerImpl.setCornerRadius(View, float)
         try {
             Class<?> playerImpl = Class.forName(
                     "com.honeyspace.transition.anim.floating.PlayerImpl", true, cl);
             Method m1 = playerImpl.getDeclaredMethod("setCornerRadius", View.class, float.class);
             hook(m1).setPriority(PRIORITY_LOWEST).intercept(chain -> {
-                int p = getCurrentPreset();
-                float r = getTargetRadius(p);
                 View v = (View) chain.getArg(0);
-                if (v != null && (p == 0 || p == 1)) {
+                if (v != null) {
                     v.setClipToOutline(false);
                     v.setOutlineProvider(null);
                 }
-                return chain.proceed(new Object[]{v, r});
+                return chain.proceed(new Object[]{v, 0f});
             });
-        } catch (ClassNotFoundException t) {
-            log(Log.ERROR, TAG, "PlayerImpl class not found on One UI 9", t);
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "PlayerImpl hook failed", t);
         }
 
-        // 3. SurfaceProperties
+        // 3. SurfaceProperties.setCornerRadius(float)
         try {
             Class<?> surfaceProps = Class.forName(
                     "com.honeyspace.transition.utils.SurfaceTransaction$SurfaceProperties", true, cl);
             Method m2 = surfaceProps.getDeclaredMethod("setCornerRadius", float.class);
             hook(m2).setPriority(PRIORITY_LOWEST).intercept(chain -> {
-                float r = getTargetRadius(getCurrentPreset());
-                return chain.proceed(new Object[]{r});
+                return chain.proceed(new Object[]{0f});
             });
-        } catch (ClassNotFoundException t) {
-            log(Log.ERROR, TAG, "SurfaceProperties class not found on One UI 9", t);
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "SurfaceProperties hook failed", t);
         }
 
-        // 4. AppOpenAnimationData
+        // 4. UpdateInfo.getCornerRadius() -> 0f (One UI 9)
+        try {
+            Class<?> updateInfo = Class.forName(
+                    "com.honeyspace.transition.anim.floating.utils.UpdateInfo", true, cl);
+            Method getRadius = updateInfo.getDeclaredMethod("getCornerRadius");
+            hook(getRadius).setPriority(PRIORITY_LOWEST).intercept(chain -> {
+                return 0f;
+            });
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "UpdateInfo.getCornerRadius hook failed", t);
+        }
+
+        // 5. Outline.setRoundRect(...) -> 0f (страховка, если режет через Outline)
+        try {
+            Method setRoundRect = Outline.class.getDeclaredMethod(
+                    "setRoundRect", int.class, int.class, int.class, int.class, float.class);
+            hook(setRoundRect).setPriority(PRIORITY_LOWEST).intercept(chain -> {
+                return chain.proceed(new Object[]{
+                        chain.getArg(0), chain.getArg(1), chain.getArg(2), chain.getArg(3), 0f
+                });
+            });
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Outline.setRoundRect hook failed", t);
+        }
+
+        // 6. AppOpenAnimationData — оставляем, но ставим поля для 0-пресета
         try {
             Class<?> animData = Class.forName(
                     "com.honeyspace.sdk.transition.entity.AppOpenAnimationData", true, cl);
             Method loadMethod = animData.getDeclaredMethod("load", JSONObject.class);
             hook(loadMethod).setPriority(PRIORITY_LOWEST).intercept(chain -> {
                 Object res = chain.proceed();
-                applyPhysicsPreset(chain.getThisObject(), getCurrentPreset());
+                applySquarePreset(chain.getThisObject());
                 return res;
             });
             var ctor = animData.getDeclaredConstructor();
             hook(ctor).setPriority(PRIORITY_LOWEST).intercept(chain -> {
                 Object res = chain.proceed();
-                applyPhysicsPreset(chain.getThisObject(), getCurrentPreset());
+                applySquarePreset(chain.getThisObject());
                 return res;
             });
-        } catch (ClassNotFoundException t) {
-            log(Log.ERROR, TAG, "AppOpenAnimationData class not found on One UI 9", t);
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "AppOpenAnimationData hook failed", t);
         }
     }
 
-    private void applyPhysicsPreset(Object target, int preset) {
+    private void applySquarePreset(Object target) {
         if (target == null) return;
-        switch (preset) {
-            case 0 -> {
-                safeSetInt(target, "windowPositionDuration", 360);
-                safeSetInt(target, "windowAlphaDuration", 120);
-                safeSetFloat(target, "windowPositionInterpolatorX1", 0.0f);
-                safeSetFloat(target, "windowPositionInterpolatorY1", 1.0f);
-                safeSetFloat(target, "windowPositionInterpolatorX2", 0.0f);
-                safeSetFloat(target, "windowPositionInterpolatorY2", 1.0f);
-                safeSetFloat(target, "wallpaperScale", 1.0f);
-                safeSetFloat(target, "homeScale", 1.0f);
-                safeSetInt(target, "homeTranslation", 0);
-            }
-            case 1 -> {
-                safeSetInt(target, "windowPositionDuration", 420);
-                safeSetInt(target, "windowAlphaDuration", 180);
-                safeSetFloat(target, "windowPositionInterpolatorX1", 0.14f);
-                safeSetFloat(target, "windowPositionInterpolatorY1", 1.15f);
-                safeSetFloat(target, "windowPositionInterpolatorX2", 0.22f);
-                safeSetFloat(target, "windowPositionInterpolatorY2", 1.0f);
-                safeSetFloat(target, "wallpaperScale", 1.15f);
-                safeSetFloat(target, "homeScale", 0.90f);
-            }
-            case 2 -> {
-                safeSetInt(target, "windowPositionDuration", 720);
-                safeSetInt(target, "windowAlphaDuration", 280);
-                safeSetFloat(target, "windowPositionInterpolatorX1", 0.25f);
-                safeSetFloat(target, "windowPositionInterpolatorY1", 0.88f);
-                safeSetFloat(target, "windowPositionInterpolatorX2", 0.05f);
-                safeSetFloat(target, "windowPositionInterpolatorY2", 1.0f);
-                safeSetFloat(target, "wallpaperScale", 1.25f);
-                safeSetFloat(target, "homeScale", 0.88f);
-            }
-            case 3 -> {
-                safeSetInt(target, "windowPositionDuration", 460);
-                safeSetInt(target, "windowAlphaDuration", 200);
-                safeSetFloat(target, "windowPositionInterpolatorX1", 0.16f);
-                safeSetFloat(target, "windowPositionInterpolatorY1", 1.06f);
-                safeSetFloat(target, "windowPositionInterpolatorX2", 0.12f);
-                safeSetFloat(target, "windowPositionInterpolatorY2", 1.0f);
-                safeSetFloat(target, "wallpaperScale", 1.38f);
-                safeSetFloat(target, "homeScale", 0.83f);
-                safeSetFloat(target, "iconAlphaLowerBound", 0.01f);
-                safeSetFloat(target, "iconAlphaUpperBound", 0.12f);
-            }
-            case 4 -> {
-                safeSetInt(target, "windowPositionDuration", 780);
-                safeSetInt(target, "wallpaperDuration", 850);
-                safeSetInt(target, "homeDuration", 850);
-                safeSetFloat(target, "windowPositionInterpolatorX1", 0.30f);
-                safeSetFloat(target, "windowPositionInterpolatorY1", 0.82f);
-                safeSetFloat(target, "windowPositionInterpolatorX2", 0.10f);
-                safeSetFloat(target, "windowPositionInterpolatorY2", 1.0f);
-                safeSetFloat(target, "wallpaperScale", 1.32f);
-                safeSetFloat(target, "homeScale", 0.86f);
-            }
-        }
+        safeSetInt(target, "windowPositionDuration", 360);
+        safeSetInt(target, "windowAlphaDuration", 120);
+        safeSetFloat(target, "windowPositionInterpolatorX1", 0.0f);
+        safeSetFloat(target, "windowPositionInterpolatorY1", 1.0f);
+        safeSetFloat(target, "windowPositionInterpolatorX2", 0.0f);
+        safeSetFloat(target, "windowPositionInterpolatorY2", 1.0f);
+        safeSetFloat(target, "wallpaperScale", 1.0f);
+        safeSetFloat(target, "homeScale", 1.0f);
+        safeSetInt(target, "homeTranslation", 0);
     }
 
     private void safeSetFloat(Object obj, String fieldName, float val) {
@@ -214,10 +173,8 @@ public class ModuleMain extends XposedModule {
             Field f = obj.getClass().getDeclaredField(fieldName);
             f.setAccessible(true);
             f.setFloat(obj, val);
-        } catch (NoSuchFieldException e) {
-            log(Log.WARN, TAG, "field not found: " + fieldName + " in " + obj.getClass().getName());
         } catch (Throwable t) {
-            log(Log.WARN, TAG, "setFloat failed: " + fieldName, t);
+            // тихо, без logcat
         }
     }
 
@@ -226,10 +183,8 @@ public class ModuleMain extends XposedModule {
             Field f = obj.getClass().getDeclaredField(fieldName);
             f.setAccessible(true);
             f.setInt(obj, val);
-        } catch (NoSuchFieldException e) {
-            log(Log.WARN, TAG, "field not found: " + fieldName + " in " + obj.getClass().getName());
         } catch (Throwable t) {
-            log(Log.WARN, TAG, "setInt failed: " + fieldName, t);
+            // тихо
         }
     }
 }
