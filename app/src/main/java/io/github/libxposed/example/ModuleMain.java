@@ -20,7 +20,20 @@ public class ModuleMain extends XposedModule {
         if (!param.getPackageName().equals("com.sec.android.app.launcher")) return;
         ClassLoader cl = param.getClassLoader();
 
-        // 1. Поверхности: главный хук радиуса (0f = квадрат)
+        // 1. UpdateInfo.getCornerRadius() -> 0f (главный источник радиуса по декомпилу MT)
+        try {
+            Class<?> updateInfo = Class.forName(
+                    "com.honeyspace.transition.anim.floating.utils.UpdateInfo", true, cl);
+            Method getRadius = updateInfo.getDeclaredMethod("getCornerRadius");
+            hook(getRadius).setPriority(PRIORITY_LOWEST).intercept(chain -> {
+                Object orig = chain.proceed();
+                return 0f;
+            });
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "UpdateInfo.getCornerRadius hook failed", t);
+        }
+
+        // 2. SurfaceProperties.setCornerRadius(float) -> 0f
         try {
             Class<?> surfaceProps = Class.forName(
                     "com.honeyspace.transition.utils.SurfaceTransaction$SurfaceProperties", true, cl);
@@ -32,7 +45,7 @@ public class ModuleMain extends XposedModule {
             log(Log.ERROR, TAG, "SurfaceProperties hook failed", t);
         }
 
-        // 2. Летящее View: подменяем радиус на 0, но НЕ трогаем OutlineProvider (чтобы не было NPE)
+        // 3. PlayerImpl.setCornerRadius(View, float) -> 0f (без null-провайдера)
         try {
             Class<?> playerImpl = Class.forName(
                     "com.honeyspace.transition.anim.floating.PlayerImpl", true, cl);
@@ -44,7 +57,7 @@ public class ModuleMain extends XposedModule {
             log(Log.ERROR, TAG, "PlayerImpl hook failed", t);
         }
 
-        // 3. Параметры анимации AppOpenAnimationData (без масштабирования обоев/дома)
+        // 4. AppOpenAnimationData: жёсткий квадрат без зума и плавности
         try {
             Class<?> animData = Class.forName(
                     "com.honeyspace.sdk.transition.entity.AppOpenAnimationData", true, cl);
